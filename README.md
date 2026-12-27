@@ -17,12 +17,16 @@
             ├─ GET  挑战页（BLAKE3 PoW，浏览器 wasm/JS solver）
             ├─ POST /answer 校验（nonce 防重放 + 前导零 + 签名验签）
             │     └─ 通过 → 签发 ES256 JWT → Set-Cookie
-            └─ Redis(hiredis)：nonce 一次性 / approval 配额 / 前缀黑名单 / pending 计数
+            └─ Redis(hiredis)：nonce 一次性 / 签发审计戳 / 前缀黑名单 / pending 计数
 ```
 
 模块内白名单与 haproxy ACL 同表双保险——haproxy 放行的不进模块，模块内再判一次防配置漂移。
 
-## 安装
+## 构建与部署
+
+**编译一律在本机（开发机）完成，服务器只做放置与配置——服务器禁止安装编译环境。**
+
+### 1. 本机编译
 
 lighttpd 1.4 的模块需打进源码树编译（ABI 强校验：so 必须与目标主程序同版本源码编译）。
 
@@ -31,17 +35,23 @@ lighttpd 1.4 的模块需打进源码树编译（ABI 强校验：so 必须与目
 git clone --depth 1 --branch lighttpd-1.4.84 \
   https://github.com/lighttpd/lighttpd1.4.git
 
-# 2. 拷贝本仓库 src/ 下五个源文件到 lighttpd1.4/src/
+# 2. 拷贝本仓库 src/ 下六个源文件 + internal 头到 lighttpd1.4/src/
+#    同时拷贝 vendored blake3（本仓库随附源即为官方 c/ 目录提取，
+#    已静态编入模块——服务器无需 libblake3 包）
 
 # 3. 在 lighttpd1.4/src/meson.build 注册（两处）：
 #    a. 依赖声明区（如 libzstd 声明之后）：
 #       librs_crypto  = dependency('libcrypto')
 #       librs_hiredis = compiler.find_library('hiredis')
-#       librs_blake3  = dependency('libblake3')
+#       # blake3 走 vendored 源（src/blake3/），静态编进模块
 #    b. modules 列表：
 #       [ 'mod_ratshield', [ 'mod_ratshield.c', 'ratshield_jwt.c',
-#         'ratshield_redis.c', 'ratshield_whitelist.c' ],
-#         [ librs_crypto, librs_hiredis, librs_blake3 ] ],
+#         'ratshield_redis.c', 'ratshield_whitelist.c', 'ratshield_challenge.c',
+#         'ratshield_page.c', 'blake3/blake3.c', 'blake3/blake3_dispatch.c',
+#         'blake3/blake3_portable.c', 'blake3/blake3_sse2_x86-64_unix.S',
+#         'blake3/blake3_sse41_x86-64_unix.S', 'blake3/blake3_avx2_x86-64_unix.S',
+#         'blake3/blake3_avx512_x86-64_unix.S' ],
+#         [ librs_crypto, librs_hiredis ] ],
 
 # 4. 编译
 meson setup build -Dbuild_static=false -Dwith_openssl=false
@@ -49,9 +59,56 @@ meson compile -C build mod_ratshield
 # 产物：build/src/mod_ratshield.so
 ```
 
-依赖：`libssl-dev`（ES256）、`libhiredis-dev`（Redis）、`libblake3-dev`（BLAKE3 C 实现）、meson + ninja。
+本机编译依赖：`libssl-dev`（ES256）、`libhiredis-dev`（Redis）、meson + ninja。
+blake3 为 vendored 官方 C 源（汇编路线 SSE2/SSE41/AVX2/AVX512），静态编进模块，
+产物动态依赖仅剩 `libcrypto.so.3` / `libhiredis.so.1.1.0` / `libc.so.6`。
 
-目标 lighttpd 配置：
+### 2. 分发到服务器（openSUSE 16.1 实证）
+
+| 项 | 要求 | 依据 |
+|---|---|---|
+| lighttpd 主程序 | rpm 现成 1.4.84，**不编译** | `lighttpd -v` 核对版本与 so 源码一致 |
+| glibc | so 符号引用最高 GLIBC_2.25 < 2.40 | `readelf -V` 实测 |
+| openssl | OPENSSL_3.0.0 符号版本，3.x 全系兼容 | openSUSE 16.1 libssl3 在位 |
+| hiredis | 运行库 `libhiredis1_1_0`（repo-oss 有包） | SONAME 1.1.0 一致 |
+| blake3 | 无需安装（已静态链） | NEEDED 无 libblake3 |
+
+```bash
+# 1. 放置 so（临时目录验证通过后再入正式模块目录 /usr/lib64/lighttpd/）
+scp build/src/mod_ratshield.so root@<server>:/root/ratshield-test/
+scp es256-pub.pem  root@<server>:/etc/ratshield/
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 \
+  -pkeyopt ec_param_enc:named_curve -out es256-key.pem
+openssl pkey -in es256-key.pem -pubout -out es256-pub.pem
+
+# 2. 加载验证（lighttpd disabled 状态下用独立测试 conf，零侵入）
+lighttpd -tt -f /root/ratshield-test/test.conf -m /root/ratshield-test/
+
+# 3. 通过后：so 入 /usr/lib64/lighttpd/，lighttpd.conf 加 server.modules 与
+#    ratshield.* 指令，systemctl restart lighttpd
+```
+
+### 3. haproxy 分流配置（haproxy ≥ 3.4，jwt_verify + 白名单 ACL）
+
+```conf
+frontend fe_main
+    bind :443 ssl crt /etc/haproxy/certs/    # 生产按 crt-list/SNI 实际形态
+    # 白名单豁免：非浏览器工具流量直通（与模块内白名单同表双保险）
+    acl is_whitelist path_beg /api/           # 生产为完整白名单 ACL 表
+    use_backend be_gitea if is_whitelist
+    # JWT 验签分流
+    http-request set-var(txn.jwt) req.cook(cerberus-auth)
+    acl jwt_ok var(txn.jwt),jwt_verify("ES256","/etc/ratshield/es256-pub.pem") -m int 1
+    use_backend be_ratshield if !jwt_ok
+    default_backend be_gitea
+
+backend be_ratshield
+    server ratshield 127.0.0.1:18081
+backend be_gitea
+    server gitea 127.0.0.1:8081
+```
+
+### 4. lighttpd 目标机配置
 
 ```apache
 server.modules += ( "mod_ratshield" )
@@ -60,15 +117,6 @@ ratshield.key-file = "/etc/ratshield/es256-key.pem"   # EC P-256 私钥 PEM
 ratshield.difficulty = 4
 ratshield.redis-host = "127.0.0.1"
 ratshield.redis-port = 6379
-```
-
-生成签名密钥：
-
-```bash
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 \
-  -pkeyopt ec_param_enc:named_curve -out es256-key.pem
-# 公钥（供 haproxy jwt_verify 验签）
-openssl pkey -in es256-key.pem -pubout -out es256-pub.pem
 ```
 
 ## 配置指令
@@ -90,14 +138,14 @@ openssl pkey -in es256-key.pem -pubout -out es256-pub.pem
 
 ## 开发状态
 
-**开发中**——骨架与白名单已验证，密码学/挑战闭环/Redis 层在实现中。
+**六阶段全部完成，本机全链路验证通过**（lighttpd 挑战闭环 + haproxy 3.4 jwt_verify 分流端到端）。
 
 - [x] 模块骨架 + 配置框架（1.4.84 实证契约，编译/加载/五点验证通过）
 - [x] 非浏览器流量白名单兜底判定（A~F 类实测命中正确）
-- [ ] ES256 JWT 签发与密钥管理
-- [ ] 挑战页下发 + /answer 校验闭环（BLAKE3 前导零 + nonce 防重放）
-- [ ] Redis 状态（nonce/配额/黑名单/pending）+ trigger 清扫
-- [ ] 全链路验证（挑战 → 解题 → 放行 → 重放拒绝）
+- [x] ES256 JWT 签发与密钥管理
+- [x] 挑战页下发 + /answer 校验闭环（BLAKE3 前导零 + nonce 防重放）
+- [x] Redis 状态（nonce/签发审计/黑名单/pending）+ trigger 清扫
+- [x] 全链路验证（挑战 → 解题 → 放行 → 重放拒绝 → haproxy 分流端到端）
 
 浏览器侧 wasm/JS solver 沿用 cerberus 的 `web/js` 资产，答案校验规则与其 `checkAnswer` 前导零语义三端一致（Go/Rust/JS），本模块服务端校验按同一语义实现。
 
