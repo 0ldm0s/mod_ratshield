@@ -101,6 +101,8 @@ openssl pkey -in es256-key.pem -pubout -out es256-pub.pem
 
 浏览器侧 wasm/JS solver 沿用 cerberus 的 `web/js` 资产，答案校验规则与其 `checkAnswer` 前导零语义三端一致（Go/Rust/JS），本模块服务端校验按同一语义实现。
 
+**二期规划**：被 DDoS 攻击时的 captcha 分层增强（PoW 常开 + Turnstile/hCaptcha 可叠加），方案已定稿见 [docs/captcha-分层增强-落地方案.md](docs/captcha-分层增强-落地方案.md)，当前不实现。
+
 ## License
 
 [GPL-2.0](LICENSE)。
