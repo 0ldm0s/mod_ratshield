@@ -349,6 +349,11 @@ SERVER_FUNC(mod_ratshield_worker_init) {
     if (0 != ratshield_key_load(&p->rt, cfg->key_file, srv->errh))
         return HANDLER_ERROR;
 
+    /* Redis 连接失败不阻塞启动——运行时按请求降级重连 */
+    if (0 != ratshield_redis_connect(&p->rt, cfg, srv->errh))
+        log_error(srv->errh, __FILE__, __LINE__,
+                  "ratshield redis unavailable at startup; retrying per request");
+
     return HANDLER_GO_ON;
 }
 
@@ -424,8 +429,7 @@ REQUEST_FUNC(mod_ratshield_request_reset) {
 }
 
 TRIGGER_FUNC(mod_ratshield_trigger) {
-    /* 每秒过期清扫:nonce 内存表(阶段 5 换 Redis TTL/清扫) */
-    ratshield_nonce_cleanup(time(NULL));
+    /* Redis 状态过期由 TTL 自管理;此处保留每秒触发点供后续清扫任务 */
     UNUSED(srv);
     UNUSED(p_d);
     return HANDLER_GO_ON;

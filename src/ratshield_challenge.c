@@ -181,43 +181,6 @@ static int rs_parse_sig (const char *sig, uint32_t siglen,
     return -1;
 }
 
-/* ---- nonce 内存防重放表(阶段 5 换 Redis SETNX EX) ---- */
-#define RS_NONCE_SLOTS 8192
-static struct { uint32_t nonce; time_t expire; } rs_nonce_tbl[RS_NONCE_SLOTS];
-static uint32_t rs_nonce_cursor;
-
-static int rs_nonce_used (uint32_t nonce, time_t now, int nonce_ttl) {
-    UNUSED(nonce_ttl);
-    uint32_t i = (nonce * 2654435761u) & (RS_NONCE_SLOTS - 1);
-    for (uint32_t probe = 0; probe < 16; ++probe, i = (i + 1) & (RS_NONCE_SLOTS - 1)) {
-        if (rs_nonce_tbl[i].expire == 0) return 0;             /* 空槽 = 未使用 */
-        if (rs_nonce_tbl[i].nonce == nonce
-            && rs_nonce_tbl[i].expire > now) return 1;         /* 命中已用 */
-    }
-    return 0;
-}
-
-static void rs_nonce_insert (uint32_t nonce, time_t now, int nonce_ttl) {
-    uint32_t i = (nonce * 2654435761u) & (RS_NONCE_SLOTS - 1);
-    for (uint32_t probe = 0; probe < 16; ++probe, i = (i + 1) & (RS_NONCE_SLOTS - 1)) {
-        if (rs_nonce_tbl[i].expire <= now) {                   /* 空槽或已过期复用 */
-            rs_nonce_tbl[i].nonce = nonce;
-            rs_nonce_tbl[i].expire = now + nonce_ttl;
-            return;
-        }
-    }
-    /* 槽满:游标覆盖(极端并发下可接受的丢失窗口) */
-    i = rs_nonce_cursor++ & (RS_NONCE_SLOTS - 1);
-    rs_nonce_tbl[i].nonce = nonce;
-    rs_nonce_tbl[i].expire = now + nonce_ttl;
-}
-
-void ratshield_nonce_cleanup (time_t now) {                    /* handle_trigger 调用 */
-    for (uint32_t i = 0; i < RS_NONCE_SLOTS; ++i)
-        if (rs_nonce_tbl[i].expire && rs_nonce_tbl[i].expire <= now)
-            rs_nonce_tbl[i].expire = 0;
-}
-
 /* ---- ippfx:IP 字符串 -> 归组前缀(v4 前三段;v6 前 4 组) ---- */
 static void rs_ippfx (char *out, size_t outcap, const char *ip) {
     if (strchr(ip, ':')) {                                     /* IPv6 */
@@ -310,7 +273,7 @@ static int rs_form_get (const char *body, size_t blen, const char *key,
 static int rs_answer_success (request_st *r, const plugin_config *cfg,
                               ratshield_runtime *rt, const char *challenge,
                               const char *response, long long now,
-                              const char *redir) {
+                              const char *redir, const char *ipfx) {
     /* approval_id:16 随机字节 hex(32 字符) */
     unsigned char aid[16];
     if (0 != getentropy(aid, sizeof(aid))) return -1;
@@ -322,12 +285,8 @@ static int rs_answer_success (request_st *r, const plugin_config *cfg,
     }
     approval_id[32] = '\0';
 
-    char ipfx[48];
-    const buffer *rip = http_header_request_get(r, HTTP_HEADER_OTHER,
-                                                CONST_STR_LEN("X-Real-IP"));
-    const char *ip = (rip && !buffer_is_blank(rip))
-                   ? rip->ptr : r->dst_addr_buf ? r->dst_addr_buf->ptr : "";
-    rs_ippfx(ipfx, sizeof(ipfx), ip);
+    /* approval 签发(Redis SET EX;扣减语义待架构裁定) */
+    ratshield_approval_issue(rt, cfg, approval_id);
 
     char claims[1024];
     int cl = snprintf(claims, sizeof(claims),
@@ -424,11 +383,6 @@ ratshield_answer_handle (request_st *r, void *p_d) {
         }
     }
 
-    /* nonce 防重放 */
-    if (rs_nonce_used(nonce, now, cfg->nonce_ttl)) {
-        ratshield_page_error(r, cfg, 400, "nonce_already_used");
-        return HANDLER_FINISHED;
-    }
     /* ts 窗口 */
     if (ts < (long long)now - cfg->ts_window || ts > (long long)now) {
         ratshield_page_error(r, cfg, 400, "ts_out_of_range");
@@ -446,6 +400,12 @@ ratshield_answer_handle (request_st *r, void *p_d) {
      * (ECDSA 随机签名——校验必须走验签,不能重算比较) */
     char challenge[RS_HEXLEN+1];
     rs_challenge_for(challenge, r, cfg, rt->fp_hex);
+    const buffer *rip = http_header_request_get(r, HTTP_HEADER_OTHER,
+                                                CONST_STR_LEN("X-Real-IP"));
+    const char *ip = (rip && !buffer_is_blank(rip))
+                   ? rip->ptr : r->dst_addr_buf ? r->dst_addr_buf->ptr : "";
+    char ipfx[48];
+    rs_ippfx(ipfx, sizeof(ipfx), ip);
     {
         char msg[512];
         int ml;
@@ -484,7 +444,15 @@ ratshield_answer_handle (request_st *r, void *p_d) {
             }
         }
     }
-    rs_nonce_insert(nonce, now, cfg->nonce_ttl);
+    /* nonce 防重放:Redis SETNX 原子查+占(cerberus 语义:签名验证通过后才占坑;
+     * -1 = Redis 不可用,防重放降级放行) */
+    {
+        int nr = ratshield_nonce_check_insert(rt, cfg, r->conf.errh, nonce);
+        if (nr == 1) {
+            ratshield_page_error(r, cfg, 400, "nonce_already_used");
+            return HANDLER_FINISHED;
+        }
+    }
 
     /* salt = blake3("{challenge}|{nonce}|{ts}|{signature}|") -> hex64
      * answer = blake3Prf(saltHex, solution) -> hex64
@@ -534,10 +502,11 @@ ratshield_answer_handle (request_st *r, void *p_d) {
     memcpy(redir, redir_s, (size_t)redir_len);
     redir[redir_len] = '\0';
 
-    if (0 != rs_answer_success(r, cfg, rt, challenge, answer, now, redir)) {
+    if (0 != rs_answer_success(r, cfg, rt, challenge, answer, now, redir, ipfx)) {
         ratshield_page_error(r, cfg, 500, "internal");
         return HANDLER_FINISHED;
     }
+    ratshield_pending_dec(rt, cfg, ipfx);
     return HANDLER_FINISHED;
 }
 
@@ -553,6 +522,29 @@ ratshield_challenge_handle (request_st *r, void *p_d) {
     r->resp_body_started = 1;
     if (0 != getentropy(&nonce, sizeof(nonce))) nonce = (uint32_t)time(NULL);
     long long ts = (long long)time(NULL);
+
+    /* IP 前缀归组 + 黑名单/pending 计数(Redis 状态层) */
+    {
+        const buffer *rip = http_header_request_get(r, HTTP_HEADER_OTHER,
+                                                    CONST_STR_LEN("X-Real-IP"));
+        const char *ip = (rip && !buffer_is_blank(rip))
+                       ? rip->ptr : r->dst_addr_buf ? r->dst_addr_buf->ptr : "";
+        char ipfx[48];
+        rs_ippfx(ipfx, sizeof(ipfx), ip);
+        int bl = ratshield_blocklist_check(rt, cfg, ipfx);
+        if (bl == 1) {
+            ratshield_page_error(r, cfg, 403, "ip_blocked");
+            return HANDLER_FINISHED;
+        }
+        /* bl == -1:Redis 不可用,黑名单降级放行 */
+        int pend = ratshield_pending_inc(rt, cfg, r->conf.errh, ipfx);
+        if (pend == 1) {
+            ratshield_blocklist_insert(rt, cfg, ipfx);
+            ratshield_page_error(r, cfg, 403, "max_challenges_exceeded");
+            return HANDLER_FINISHED;
+        }
+        /* pend == -1:Redis 不可用,pending 降级放行 */
+    }
 
     char challenge[RS_HEXLEN+1];
     rs_challenge_for(challenge, r, cfg, rt->fp_hex);

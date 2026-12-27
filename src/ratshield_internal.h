@@ -115,11 +115,25 @@ int ratshield_page_error (request_st *r, const plugin_config *cfg, int status,
 /* ratshield_challenge.c */
 handler_t ratshield_answer_handle (request_st *r, void *p_d);
 handler_t ratshield_challenge_handle (request_st *r, void *p_d);
-void ratshield_nonce_cleanup (time_t now);
 
 /* ratshield_redis.c */
 int ratshield_redis_connect (ratshield_runtime *rt, const plugin_config *cfg, log_error_st *errh);
 void ratshield_redis_close (ratshield_runtime *rt);
+/* nonce:0 新(放行) 1 重放 -1 Redis 不可用 */
+int ratshield_nonce_check_insert (ratshield_runtime *rt, const plugin_config *cfg,
+                                  log_error_st *errh, uint32_t nonce);
+/* pending:-1 错误 0 未超限 1 超限 */
+int ratshield_pending_inc (ratshield_runtime *rt, const plugin_config *cfg,
+                           log_error_st *errh, const char *ipfx);
+void ratshield_pending_dec (ratshield_runtime *rt, const plugin_config *cfg,
+                            const char *ipfx);
+/* blocklist:1 命中 0 未命中 -1 Redis 不可用 */
+int ratshield_blocklist_check (ratshield_runtime *rt, const plugin_config *cfg,
+                               const char *ipfx);
+void ratshield_blocklist_insert (ratshield_runtime *rt, const plugin_config *cfg,
+                                 const char *ipfx);
+void ratshield_approval_issue (ratshield_runtime *rt, const plugin_config *cfg,
+                               const char *approval_id);
 
 /* ratshield_whitelist.c */
 int ratshield_whitelist_init (ratshield_runtime *rt, log_error_st *errh);
