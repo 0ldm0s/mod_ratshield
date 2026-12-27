@@ -91,6 +91,10 @@ typedef struct {
 /* ratshield_jwt.c */
 int ratshield_key_load (ratshield_runtime *rt, const buffer *key_file, log_error_st *errh);
 void ratshield_key_free (ratshield_runtime *rt);
+/* claims 为 JSON 串;输出完整 JWT(header.payload.signature,base64url);
+ * 返回长度,失败 -1 */
+int ratshield_jwt_issue (ratshield_runtime *rt, const char *claims, uint32_t claimslen,
+                         char *out, uint32_t outcap);
 
 /* ratshield_redis.c */
 int ratshield_redis_connect (ratshield_runtime *rt, const plugin_config *cfg, log_error_st *errh);

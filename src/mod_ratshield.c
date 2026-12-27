@@ -362,6 +362,22 @@ REQUEST_FUNC(mod_ratshield_uri_clean) {
         buffer_append_string_len(msg, CONST_STR_LEN("\nkey_fp="));
         buffer_append_string(msg, p->rt.fp_hex[0] ? p->rt.fp_hex : "(not loaded)");
         buffer_append_string_len(msg, CONST_STR_LEN("\n"));
+        /* 阶段 3 诊断:样例 JWT(固定 claims,供 openssl 互操作验签;阶段 6 移除) */
+        {
+            static const char demo_claims[] =
+              "{\"sub\":\"ratshield-diag\",\"exp\":4102444800}";
+            char tok[1024];
+            int tlen = ratshield_jwt_issue(&p->rt, demo_claims,
+                                           (uint32_t)sizeof(demo_claims)-1,
+                                           tok, sizeof(tok));
+            if (tlen > 0) {
+                buffer_append_string_len(msg, CONST_STR_LEN("jwt="));
+                buffer_append_string_len(msg, tok, (uint32_t)tlen);
+                buffer_append_string_len(msg, CONST_STR_LEN("\n"));
+            } else {
+                buffer_append_string_len(msg, CONST_STR_LEN("jwt=ISSUE_FAILED\n"));
+            }
+        }
         int rc = http_chunk_append_mem(r, BUF_PTR_LEN(msg));
         buffer_free(msg);
         if (0 != rc) {
