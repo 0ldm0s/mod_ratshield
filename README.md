@@ -78,13 +78,13 @@ openssl pkey -in es256-key.pem -pubout -out es256-pub.pem
 | ratshield.enabled | "true" | 模块总开关 |
 | ratshield.difficulty | 4 | PoW 难度（前导零 nibble 单位，1-16） |
 | ratshield.max-difficulty | 12 | 最大难度上限（step-up 用） |
-| ratshield.access-per-approval | 8 | 每次解题放行的请求数 |
+| ratshield.token-ttl | 900 | JWT 短时效（秒）——时效替代请求次数配额（方案 a），到期重解 PoW |
 | ratshield.max-pending | 128 | IP 前缀 pending 阈值，超限整前缀拉黑 |
 | ratshield.cookie-name | cerberus-auth | JWT cookie 名 |
 | ratshield.key-file | （必填） | ES256 私钥 PEM 路径 |
 | ratshield.redis-host / redis-port | 127.0.0.1 / 6379 | Redis 状态后端 |
 | ratshield.redis-db | **15** | Redis 库编号。**默认 15（高位库），勿改 0**——db0 是绝大多数生产业务的默认库，混用会互相污染；仅在确认隔离时才显式调整 |
-| ratshield.approval-ttl / pending-ttl / block-ttl / nonce-ttl | 3600/3600/86400/120 | 各状态 TTL（秒） |
+| ratshield.pending-ttl / block-ttl / nonce-ttl | 3600/86400/120 | 各状态 TTL（秒） |
 | ratshield.ts-window | 120 | /answer 时间戳允许窗口（秒） |
 | ratshield.v4-prefix / v6-prefix | 24 / 64 | IP 归组前缀长度 |
 
@@ -102,6 +102,8 @@ openssl pkey -in es256-key.pem -pubout -out es256-pub.pem
 浏览器侧 wasm/JS solver 沿用 cerberus 的 `web/js` 资产，答案校验规则与其 `checkAnswer` 前导零语义三端一致（Go/Rust/JS），本模块服务端校验按同一语义实现。
 
 **二期规划**：被 DDoS 攻击时的 captcha 分层增强（PoW 常开 + Turnstile/hCaptcha 可叠加），方案已定稿见 [docs/captcha-分层增强-落地方案.md](docs/captcha-分层增强-落地方案.md)，当前不实现。
+
+**配额方案**：JWT 短时效（方案 a，已实现，`token-ttl` 默认 900 秒）+ haproxy stick-table per-IP 限速（方案 b，后续优化辅助 a），见 [docs/approval-配额方案.md](docs/approval-配额方案.md)。
 
 ## License
 

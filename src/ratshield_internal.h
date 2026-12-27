@@ -40,9 +40,9 @@
 #define RS_DEFAULT_DIFFICULTY        4
 #define RS_DEFAULT_MAX_DIFFICULTY   12
 #define RS_MAX_SUPPORTED_DIFFICULTY 16
-#define RS_DEFAULT_ACCESS_PER_APPROVAL 8
+#define RS_DEFAULT_TOKEN_TTL        900    /* JWT 短时效(方案 a,2026-12-28 定稿:
+                                            * 时效替代请求次数配额,到期重解 PoW) */
 #define RS_DEFAULT_MAX_PENDING      128
-#define RS_DEFAULT_APPROVAL_TTL     3600   /* 秒 */
 #define RS_DEFAULT_PENDING_TTL      3600
 #define RS_DEFAULT_BLOCK_TTL        86400
 #define RS_DEFAULT_NONCE_TTL        120    /* cerberus NonceTTL 固定 2min */
@@ -58,7 +58,6 @@ typedef struct {
     int enabled;                /* ratshield.enabled */
     int difficulty;             /* ratshield.difficulty */
     int max_difficulty;         /* ratshield.max-difficulty */
-    int access_per_approval;    /* ratshield.access-per-approval */
     int max_pending;            /* ratshield.max-pending */
     const buffer *cookie_name;  /* ratshield.cookie-name */
     const buffer *title;        /* ratshield.title */
@@ -66,7 +65,7 @@ typedef struct {
     const buffer *redis_host;   /* ratshield.redis-host */
     unsigned int redis_port;    /* ratshield.redis-port */
     int redis_db;               /* ratshield.redis-db(默认 15,勿用 db0) */
-    int approval_ttl;           /* ratshield.approval-ttl */
+    int token_ttl;              /* ratshield.token-ttl(JWT 短时效,方案 a) */
     int pending_ttl;            /* ratshield.pending-ttl */
     int block_ttl;              /* ratshield.block-ttl */
     int nonce_ttl;              /* ratshield.nonce-ttl */

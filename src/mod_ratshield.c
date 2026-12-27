@@ -87,29 +87,29 @@ static void mod_ratshield_merge_config_cpv (plugin_config * const pconf,
       case 2: /* ratshield.max-difficulty */
         pconf->max_difficulty = (int)cpv->v.u;
         break;
-      case 3: /* ratshield.access-per-approval */
-        pconf->access_per_approval = (int)cpv->v.u;
-        break;
-      case 4: /* ratshield.max-pending */
+      case 3: /* ratshield.max-pending */
         pconf->max_pending = (int)cpv->v.u;
         break;
-      case 5: /* ratshield.cookie-name */
+      case 4: /* ratshield.cookie-name */
         pconf->cookie_name = cpv->v.b;
         break;
-      case 6: /* ratshield.title */
+      case 5: /* ratshield.title */
         pconf->title = cpv->v.b;
         break;
-      case 7: /* ratshield.key-file */
+      case 6: /* ratshield.key-file */
         pconf->key_file = cpv->v.b;
         break;
-      case 8: /* ratshield.redis-host */
+      case 7: /* ratshield.redis-host */
         pconf->redis_host = cpv->v.b;
         break;
-      case 9: /* ratshield.redis-port */
+      case 8: /* ratshield.redis-port */
         pconf->redis_port = cpv->v.u;
         break;
-      case 10: /* ratshield.approval-ttl */
-        pconf->approval_ttl = (int)cpv->v.u;
+      case 9: /* ratshield.redis-db */
+        pconf->redis_db = (int)cpv->v.u;
+        break;
+      case 10: /* ratshield.token-ttl */
+        pconf->token_ttl = (int)cpv->v.u;
         break;
       case 11: /* ratshield.pending-ttl */
         pconf->pending_ttl = (int)cpv->v.u;
@@ -129,9 +129,6 @@ static void mod_ratshield_merge_config_cpv (plugin_config * const pconf,
       case 16: /* ratshield.v6-prefix */
         pconf->v6_prefix = (int)cpv->v.u;
         break;
-      case 17: /* ratshield.redis-db */
-        pconf->redis_db = (int)cpv->v.u;
-        break;
       default: /* should not happen */
         break;
     }
@@ -146,9 +143,6 @@ SETDEFAULTS_FUNC(mod_ratshield_set_defaults) {
         T_CONFIG_INT,
         T_CONFIG_SCOPE_CONNECTION }
      ,{ CONST_STR_LEN("ratshield.max-difficulty"),
-        T_CONFIG_INT,
-        T_CONFIG_SCOPE_CONNECTION }
-     ,{ CONST_STR_LEN("ratshield.access-per-approval"),
         T_CONFIG_INT,
         T_CONFIG_SCOPE_CONNECTION }
      ,{ CONST_STR_LEN("ratshield.max-pending"),
@@ -172,7 +166,7 @@ SETDEFAULTS_FUNC(mod_ratshield_set_defaults) {
      ,{ CONST_STR_LEN("ratshield.redis-db"),
         T_CONFIG_INT,
         T_CONFIG_SCOPE_CONNECTION }
-     ,{ CONST_STR_LEN("ratshield.approval-ttl"),
+     ,{ CONST_STR_LEN("ratshield.token-ttl"),
         T_CONFIG_INT,
         T_CONFIG_SCOPE_CONNECTION }
      ,{ CONST_STR_LEN("ratshield.pending-ttl"),
@@ -208,7 +202,6 @@ SETDEFAULTS_FUNC(mod_ratshield_set_defaults) {
     defaults.enabled              = 1;
     defaults.difficulty           = RS_DEFAULT_DIFFICULTY;
     defaults.max_difficulty       = RS_DEFAULT_MAX_DIFFICULTY;
-    defaults.access_per_approval  = RS_DEFAULT_ACCESS_PER_APPROVAL;
     defaults.max_pending          = RS_DEFAULT_MAX_PENDING;
     {
         buffer *cookie_name = buffer_init();
@@ -222,7 +215,7 @@ SETDEFAULTS_FUNC(mod_ratshield_set_defaults) {
     }
     defaults.redis_port           = 6379;
     defaults.redis_db             = RS_DEFAULT_REDIS_DB;
-    defaults.approval_ttl         = RS_DEFAULT_APPROVAL_TTL;
+    defaults.token_ttl            = RS_DEFAULT_TOKEN_TTL;
     defaults.pending_ttl          = RS_DEFAULT_PENDING_TTL;
     defaults.block_ttl            = RS_DEFAULT_BLOCK_TTL;
     defaults.nonce_ttl            = RS_DEFAULT_NONCE_TTL;
@@ -252,45 +245,38 @@ SETDEFAULTS_FUNC(mod_ratshield_set_defaults) {
                     return HANDLER_ERROR;
                 }
                 break;
-              case 3: /* access-per-approval >= 1 */
-                if (cpv->v.u < 1) {
-                    log_error(srv->errh, __FILE__, __LINE__,
-                              "ratshield.access-per-approval must be >= 1");
-                    return HANDLER_ERROR;
-                }
-                break;
-              case 4: /* max-pending >= 1 */
+              case 3: /* max-pending >= 1 */
                 if (cpv->v.u < 1) {
                     log_error(srv->errh, __FILE__, __LINE__,
                               "ratshield.max-pending must be >= 1");
                     return HANDLER_ERROR;
                 }
                 break;
-              case 9: /* redis-port 1..65535 */
+              case 8: /* redis-port 1..65535 */
                 if (cpv->v.u < 1 || cpv->v.u > 65535) {
                     log_error(srv->errh, __FILE__, __LINE__,
                               "ratshield.redis-port must be in [1,65535]");
                     return HANDLER_ERROR;
                 }
                 break;
-              case 15: /* v4-prefix 1..32 */
+              case 9: /* redis-db >= 0(默认 15;db0 为生产业务常见默认库,勿混用) */
+                if (cpv->v.u > 9999) {
+                    log_error(srv->errh, __FILE__, __LINE__,
+                              "ratshield.redis-db must be in [0,9999]");
+                    return HANDLER_ERROR;
+                }
+                break;
+              case 14: /* v4-prefix 1..32 */
                 if (cpv->v.u < 1 || cpv->v.u > 32) {
                     log_error(srv->errh, __FILE__, __LINE__,
                               "ratshield.v4-prefix must be in [1,32]");
                     return HANDLER_ERROR;
                 }
                 break;
-              case 16: /* v6-prefix 1..64 */
+              case 15: /* v6-prefix 1..64 */
                 if (cpv->v.u < 1 || cpv->v.u > 64) {
                     log_error(srv->errh, __FILE__, __LINE__,
                               "ratshield.v6-prefix must be in [1,64]");
-                    return HANDLER_ERROR;
-                }
-                break;
-              case 17: /* redis-db >= 0(默认 15;db0 为生产业务常见默认库,勿混用) */
-                if (cpv->v.u > 9999) {
-                    log_error(srv->errh, __FILE__, __LINE__,
-                              "ratshield.redis-db must be in [0,9999]");
                     return HANDLER_ERROR;
                 }
                 break;

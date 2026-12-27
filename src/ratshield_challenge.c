@@ -294,7 +294,7 @@ static int rs_answer_success (request_st *r, const plugin_config *cfg,
       "\"approval_id\":\"%s\",\"ippfx\":\"%s\","
       "\"iat\":%lld,\"nbf\":%lld,\"exp\":%lld}",
       challenge, cfg->difficulty, response, approval_id, ipfx,
-      now, now - 1, now + cfg->approval_ttl);
+      now, now - 1, now + cfg->token_ttl);
     if (cl < 0 || cl >= (int)sizeof(claims)) return -1;
 
     char jwt[1024];
@@ -308,7 +308,8 @@ static int rs_answer_success (request_st *r, const plugin_config *cfg,
     buffer_append_string_len(cv, CONST_STR_LEN("="));
     buffer_append_string_len(cv, jwt, (uint32_t)jl);
     buffer_append_string_len(cv,
-      CONST_STR_LEN("; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600"));
+      CONST_STR_LEN("; Path=/; HttpOnly; SameSite=Lax; Max-Age="));
+    buffer_append_int(cv, cfg->token_ttl);
 
     buffer *loc = http_header_response_set_ptr(r, HTTP_HEADER_LOCATION,
                                                CONST_STR_LEN("Location"));

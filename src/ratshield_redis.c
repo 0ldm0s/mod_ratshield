@@ -32,6 +32,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <time.h>
 
 #include <hiredis/hiredis.h>
 
@@ -169,12 +170,13 @@ void ratshield_blocklist_insert (ratshield_runtime *rt, const plugin_config *cfg
     if (rp) freeReplyObject(rp);
 }
 
-/* ---- approval 签发(扣减语义待架构裁定) ---- */
+/* ---- approval 签发(方案 a:仅审计用途,记录签发时刻;不参与校验;
+ *      扣减语义废弃——haproxy 直通流量不经过模块,2026-12-28 定稿) ---- */
 void ratshield_approval_issue (ratshield_runtime *rt, const plugin_config *cfg,
                                const char *approval_id) {
     redisReply *rp = rs_redis_cmd(rt, cfg, NULL,
-                                  "SET approval:%s %d EX %d",
-                                  approval_id, cfg->access_per_approval,
-                                  cfg->approval_ttl);
+                                  "SET approval:%s %lld EX %d",
+                                  approval_id, (long long)time(NULL),
+                                  cfg->token_ttl);
     if (rp) freeReplyObject(rp);
 }
