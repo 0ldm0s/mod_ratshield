@@ -98,6 +98,24 @@ void ratshield_key_free (ratshield_runtime *rt);
  * 返回长度,失败 -1 */
 int ratshield_jwt_issue (ratshield_runtime *rt, const char *claims, uint32_t claimslen,
                          char *out, uint32_t outcap);
+/* ES256 原始签名(JOSE r||s 64 字节;挑战参数签名复用) */
+int ratshield_sign_raw (ratshield_runtime *rt, const unsigned char *msg, size_t msglen,
+                        unsigned char sig[64]);
+/* ES256 验签(ECDSA 随机签名,校验侧用验签而非重算) */
+int ratshield_sig_verify (ratshield_runtime *rt, const unsigned char *msg, size_t msglen,
+                          const unsigned char sig[64]);
+
+/* ratshield_page.c */
+int ratshield_page_challenge (request_st *r, const plugin_config *cfg,
+                              const char *challenge, uint32_t nonce,
+                              long long ts, const char *signature);
+int ratshield_page_error (request_st *r, const plugin_config *cfg, int status,
+                          const char *reason);
+
+/* ratshield_challenge.c */
+handler_t ratshield_answer_handle (request_st *r, void *p_d);
+handler_t ratshield_challenge_handle (request_st *r, void *p_d);
+void ratshield_nonce_cleanup (time_t now);
 
 /* ratshield_redis.c */
 int ratshield_redis_connect (ratshield_runtime *rt, const plugin_config *cfg, log_error_st *errh);

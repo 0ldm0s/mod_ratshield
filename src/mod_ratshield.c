@@ -25,10 +25,13 @@
 
 #include "first.h"
 
+#include <time.h>
+
 #include "base.h"
 #include "buffer.h"
 #include "http_chunk.h"
 #include "http_header.h"
+#include "http_kv.h"
 #include "log.h"
 
 #include "plugin.h"
@@ -40,6 +43,7 @@ FREE_FUNC(mod_ratshield_free);
 SETDEFAULTS_FUNC(mod_ratshield_set_defaults);
 SERVER_FUNC(mod_ratshield_worker_init);
 REQUEST_FUNC(mod_ratshield_uri_clean);
+SUBREQUEST_FUNC(mod_ratshield_subrequest);
 REQUEST_FUNC(mod_ratshield_request_reset);
 TRIGGER_FUNC(mod_ratshield_trigger);
 
@@ -52,6 +56,7 @@ static const plugin mod_ratshield_plugin = {
   .set_defaults         = mod_ratshield_set_defaults,
   .worker_init          = mod_ratshield_worker_init,
   .handle_uri_clean     = mod_ratshield_uri_clean,
+  .handle_subrequest    = mod_ratshield_subrequest,
   .handle_request_reset = mod_ratshield_request_reset,
   .handle_trigger       = mod_ratshield_trigger
 };
@@ -348,10 +353,20 @@ SERVER_FUNC(mod_ratshield_worker_init) {
 }
 
 REQUEST_FUNC(mod_ratshield_uri_clean) {
-    /* 挑战判定主入口:白名单兜底(阶段 2) -> 挑战下发(阶段 4 填实) */
+    /* 挑战判定主入口:/answer 端点 -> 白名单兜底 -> 诊断探针 -> 挑战下发 */
     plugin_data * const p = p_d;
     if (!p->defaults.enabled)
         return HANDLER_GO_ON;
+
+    /* /answer 端点(PoW 解提交;端点判定优先于白名单):
+     * 设 handler_module(跳过物理路径检查避免 404)后交 subrequest hook
+     * 处理——body 等待(WAIT_FOR_EVENT)需在 subrequest 阶段(mod_echo 范式) */
+    if (r->http_method == HTTP_METHOD_POST
+        && buffer_eq_slen(&r->uri.path, CONST_STR_LEN("/answer"))) {
+        if (NULL == r->handler_module)
+            r->handler_module = (plugin_data_base *)p_d;
+        return HANDLER_GO_ON;
+    }
 
     /* 白名单兜底判定:命中放行(与 haproxy ACL 同表,防配置漂移) */
     const char *wl = ratshield_whitelist_match(r, &p->rt);
@@ -361,9 +376,8 @@ REQUEST_FUNC(mod_ratshield_uri_clean) {
                   wl, (int)buffer_clen(&r->uri.path), r->uri.path.ptr);
         return HANDLER_GO_ON;
     }
-    /* 未命中 -> 挑战流程(阶段 4 填实;当前先放行) */
 
-    /* 阶段 1 冒烟探针:/ratshield-status 返回模块状态 */
+    /* 诊断探针(放行) */
     if (buffer_eq_slen(&r->uri.path, CONST_STR_LEN("/ratshield-status"))) {
         buffer * const vb =
           http_header_response_set_ptr(r, HTTP_HEADER_CONTENT_TYPE,
@@ -376,22 +390,6 @@ REQUEST_FUNC(mod_ratshield_uri_clean) {
         buffer_append_string_len(msg, CONST_STR_LEN("\nkey_fp="));
         buffer_append_string(msg, p->rt.fp_hex[0] ? p->rt.fp_hex : "(not loaded)");
         buffer_append_string_len(msg, CONST_STR_LEN("\n"));
-        /* 阶段 3 诊断:样例 JWT(固定 claims,供 openssl 互操作验签;阶段 6 移除) */
-        {
-            static const char demo_claims[] =
-              "{\"sub\":\"ratshield-diag\",\"exp\":4102444800}";
-            char tok[1024];
-            int tlen = ratshield_jwt_issue(&p->rt, demo_claims,
-                                           (uint32_t)sizeof(demo_claims)-1,
-                                           tok, sizeof(tok));
-            if (tlen > 0) {
-                buffer_append_string_len(msg, CONST_STR_LEN("jwt="));
-                buffer_append_string_len(msg, tok, (uint32_t)tlen);
-                buffer_append_string_len(msg, CONST_STR_LEN("\n"));
-            } else {
-                buffer_append_string_len(msg, CONST_STR_LEN("jwt=ISSUE_FAILED\n"));
-            }
-        }
         int rc = http_chunk_append_mem(r, BUF_PTR_LEN(msg));
         buffer_free(msg);
         if (0 != rc) {
@@ -404,6 +402,17 @@ REQUEST_FUNC(mod_ratshield_uri_clean) {
         return HANDLER_FINISHED;
     }
 
+    /* 其余未白名单流量:挑战页下发(cookie 验签属 haproxy 分流层,模块
+     * 收到的流量按架构语义一律视为待挑战;带有效 cookie 的访问在部署态
+     * 由 haproxy jwt_verify 放行,不会进入本路径) */
+    return ratshield_challenge_handle(r, p_d);
+}
+
+SUBREQUEST_FUNC(mod_ratshield_subrequest) {
+    /* handler_module 已设的请求经此继续:/answer 全流程(body 等待安全) */
+    if (r->http_method == HTTP_METHOD_POST
+        && buffer_eq_slen(&r->uri.path, CONST_STR_LEN("/answer")))
+        return ratshield_answer_handle(r, p_d);
     return HANDLER_GO_ON;
 }
 
@@ -415,7 +424,8 @@ REQUEST_FUNC(mod_ratshield_request_reset) {
 }
 
 TRIGGER_FUNC(mod_ratshield_trigger) {
-    /* 每秒过期清扫(阶段 5 填实) */
+    /* 每秒过期清扫:nonce 内存表(阶段 5 换 Redis TTL/清扫) */
+    ratshield_nonce_cleanup(time(NULL));
     UNUSED(srv);
     UNUSED(p_d);
     return HANDLER_GO_ON;

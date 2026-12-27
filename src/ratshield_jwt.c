@@ -56,10 +56,12 @@ static void rs_b64url (char *out, const unsigned char *in, uint32_t inlen) {
     out[o] = '\0';
 }
 
-/* ---- ES256 签名:输入消息,输出 JOSE r||s 定长 64 字节 ---- */
-static int rs_es256_sign (ratshield_runtime *rt,
-                          const unsigned char *msg, size_t msglen,
-                          unsigned char sig[64]) {
+/* ---- ES256 签名:输入消息,输出 JOSE r||s 定长 64 字节 ----
+ * (导出供 ratshield_challenge.c 的挑战参数签名复用) */
+int
+ratshield_sign_raw (ratshield_runtime *rt,
+                    const unsigned char *msg, size_t msglen,
+                    unsigned char sig[64]) {
     EVP_MD_CTX *mdctx = EVP_MD_CTX_new();
     size_t derlen = 0;
     int rc = -1;
@@ -121,8 +123,8 @@ ratshield_jwt_issue (ratshield_runtime *rt, const char *claims, uint32_t claimsl
     memcpy(msg + hblen + 1, pb, pblen);
     msglen = hblen + 1 + pblen;
 
-    if (0 != rs_es256_sign(rt, (const unsigned char *)msg, msglen,
-                           (unsigned char *)sig))
+    if (0 != ratshield_sign_raw(rt, (const unsigned char *)msg, msglen,
+                                (unsigned char *)sig))
         return -1;
 
     char sb[96];
@@ -135,6 +137,44 @@ ratshield_jwt_issue (ratshield_runtime *rt, const char *claims, uint32_t claimsl
     memcpy(out + msglen + 1, sb, sblen);
     out[msglen + 1 + sblen] = '\0';
     return (int)(msglen + 1 + sblen);
+}
+
+/* ---- ES256 验签:提交 r||s 定长 64 字节,独立验证消息
+ * (ECDSA 签名随机化,同消息两次签名不同——校验侧必须验签而非重算,
+ *  与 cerberus Ed25519 确定性签名的"重算比较"形态本质不同) ---- */
+int
+ratshield_sig_verify (ratshield_runtime *rt,
+                      const unsigned char *msg, size_t msglen,
+                      const unsigned char sig[64])
+{
+    unsigned char der[72];
+    unsigned char *p = der;
+    ECDSA_SIG *s = ECDSA_SIG_new();
+    if (NULL == s) return -1;
+    BIGNUM *r = BN_bin2bn(sig, 32, NULL);
+    BIGNUM *ps = BN_bin2bn(sig + 32, 32, NULL);
+    if (NULL == r || NULL == ps
+        || 1 != ECDSA_SIG_set0(s, r, ps)) {
+        BN_free(r); BN_free(ps);
+        ECDSA_SIG_free(s);
+        return -1;
+    }
+    int derlen = i2d_ECDSA_SIG(s, &p);
+    ECDSA_SIG_free(s);
+    if (derlen <= 0) return -1;
+
+    EVP_MD_CTX *mdctx = EVP_MD_CTX_new();
+    if (NULL == mdctx) return -1;
+    if (1 != EVP_DigestVerifyInit(mdctx, NULL, EVP_sha256(), NULL,
+                                  (EVP_PKEY *)rt->pkey)) {
+        EVP_MD_CTX_free(mdctx);
+        return -1;
+    }
+    int vr = EVP_DigestVerify(mdctx, der, (size_t)derlen, msg, msglen);
+    EVP_MD_CTX_free(mdctx);
+    if (vr == 1) return 0;    /* 签名有效 */
+    if (vr == 0) return 1;    /* 签名无效(校验失败) */
+    return -1;                /* 内部错误 */
 }
 
 /* ---- 密钥加载:PEM 私钥 -> 校验 P-256 -> 公钥 DER sha256 指纹 ---- */
