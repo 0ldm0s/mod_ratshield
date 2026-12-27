@@ -124,6 +124,9 @@ static void mod_ratshield_merge_config_cpv (plugin_config * const pconf,
       case 16: /* ratshield.v6-prefix */
         pconf->v6_prefix = (int)cpv->v.u;
         break;
+      case 17: /* ratshield.redis-db */
+        pconf->redis_db = (int)cpv->v.u;
+        break;
       default: /* should not happen */
         break;
     }
@@ -159,6 +162,9 @@ SETDEFAULTS_FUNC(mod_ratshield_set_defaults) {
         T_CONFIG_STRING,
         T_CONFIG_SCOPE_CONNECTION }
      ,{ CONST_STR_LEN("ratshield.redis-port"),
+        T_CONFIG_INT,
+        T_CONFIG_SCOPE_CONNECTION }
+     ,{ CONST_STR_LEN("ratshield.redis-db"),
         T_CONFIG_INT,
         T_CONFIG_SCOPE_CONNECTION }
      ,{ CONST_STR_LEN("ratshield.approval-ttl"),
@@ -210,6 +216,7 @@ SETDEFAULTS_FUNC(mod_ratshield_set_defaults) {
         defaults.redis_host = redis_host;
     }
     defaults.redis_port           = 6379;
+    defaults.redis_db             = RS_DEFAULT_REDIS_DB;
     defaults.approval_ttl         = RS_DEFAULT_APPROVAL_TTL;
     defaults.pending_ttl          = RS_DEFAULT_PENDING_TTL;
     defaults.block_ttl            = RS_DEFAULT_BLOCK_TTL;
@@ -272,6 +279,13 @@ SETDEFAULTS_FUNC(mod_ratshield_set_defaults) {
                 if (cpv->v.u < 1 || cpv->v.u > 64) {
                     log_error(srv->errh, __FILE__, __LINE__,
                               "ratshield.v6-prefix must be in [1,64]");
+                    return HANDLER_ERROR;
+                }
+                break;
+              case 17: /* redis-db >= 0(默认 15;db0 为生产业务常见默认库,勿混用) */
+                if (cpv->v.u > 9999) {
+                    log_error(srv->errh, __FILE__, __LINE__,
+                              "ratshield.redis-db must be in [0,9999]");
                     return HANDLER_ERROR;
                 }
                 break;

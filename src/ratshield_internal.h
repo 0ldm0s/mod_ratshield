@@ -49,6 +49,8 @@
 #define RS_DEFAULT_TS_WINDOW        120    /* /answer ts 允许窗口(秒) */
 #define RS_DEFAULT_V4_PREFIX        24     /* 2026-12-23 讨论定稿 /24 归组 */
 #define RS_DEFAULT_V6_PREFIX        64
+#define RS_DEFAULT_REDIS_DB         15     /* 默认高位库号:标准 16 库的 db15,
+                                            * 避免误写生产业务所在的 db0(2026-12-28 主人定) */
 #define RS_COOKIE_NAME_DEFAULT      "cerberus-auth"
 
 /* ---- 配置快照（ratshield.* 指令集,lighttpd 连字符风格）---- */
@@ -63,6 +65,7 @@ typedef struct {
     const buffer *key_file;     /* ratshield.key-file (ES256 PEM 私钥) */
     const buffer *redis_host;   /* ratshield.redis-host */
     unsigned int redis_port;    /* ratshield.redis-port */
+    int redis_db;               /* ratshield.redis-db(默认 15,勿用 db0) */
     int approval_ttl;           /* ratshield.approval-ttl */
     int pending_ttl;            /* ratshield.pending-ttl */
     int block_ttl;              /* ratshield.block-ttl */

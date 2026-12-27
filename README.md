@@ -83,6 +83,7 @@ openssl pkey -in es256-key.pem -pubout -out es256-pub.pem
 | ratshield.cookie-name | cerberus-auth | JWT cookie 名 |
 | ratshield.key-file | （必填） | ES256 私钥 PEM 路径 |
 | ratshield.redis-host / redis-port | 127.0.0.1 / 6379 | Redis 状态后端 |
+| ratshield.redis-db | **15** | Redis 库编号。**默认 15（高位库），勿改 0**——db0 是绝大多数生产业务的默认库，混用会互相污染；仅在确认隔离时才显式调整 |
 | ratshield.approval-ttl / pending-ttl / block-ttl / nonce-ttl | 3600/3600/86400/120 | 各状态 TTL（秒） |
 | ratshield.ts-window | 120 | /answer 时间戳允许窗口（秒） |
 | ratshield.v4-prefix / v6-prefix | 24 / 64 | IP 归组前缀长度 |
