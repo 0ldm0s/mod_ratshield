@@ -94,6 +94,10 @@ backend gitea 前置:
 
 **默认豁免集(主人定版 2026-12-28):Google / Yandex / Bing / DuckDuckGo 四家**——各家按其官方验证机制落地(Google: googlebot.json + 反查;Yandex/Bing: 官方 IP 段发布;DuckDuckBot: 官方 UA 规范 + duckduckgo.com 域反查)。
 
+**首发实施形态(2026-12-28 生产已上线)**:UA 级豁免(haproxy ACL)+ gitea 后端 per-IP 限速兜底(120 req/min,方案 b 组件,防伪造 UA 暴力抓取);中高档(IP 段/反查)待 IP 列表基础设施后增强。
+
+**实施坑(实测实锤)**:haproxy header 名必须**横线** `user-agent`——写成下划线 `user_agent` 时 fetch 取值为空(不报错),所有基于 UA 的 ACL 静默失配。正确形态:四条单值 acl(`hdr_sub(user-agent) -i Googlebot` 等)+ 条件使用处 `or` 组合(acl 定义处不能引用其他 acl 名);多值 hdr_sub(`hdr_sub(x) -i A B C`)实测不生效。诊断法:echo 后端对比直连/经代理的 UA 转发与 fetch 取值。
+
 **其他爬虫一律默认不豁免**(百度、AI 厂商爬虫 GPTBot/ClaudeBot 等)——本项目开源,是否豁免由部署用户自行决定自行配置,上游不替用户做决定。
 
 - 实现位置双侧支持:haproxy 用 map 文件(可运行时动态更新)+ ACL;lighttpd 模块白名单表加"爬虫类"配置化条目(模块内已有 UA 判定框架)
