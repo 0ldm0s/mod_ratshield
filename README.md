@@ -63,6 +63,23 @@ meson compile -C build mod_ratshield
 blake3 为 vendored 官方 C 源（汇编路线 SSE2/SSE41/AVX2/AVX512），静态编进模块，
 产物动态依赖仅剩 `libcrypto.so.3` / `libhiredis.so.1.1.0` / `libc.so.6`。
 
+**openSUSE 分发构建（版本宏覆盖）**：openSUSE rpm 的 lighttpd 为 cmake 构建，
+`LIGHTTPD_VERSION_ID` 算术编码（1.4.84 → 0x10454），与 meson 的 hex 字面拼接
+（0x10484）不同——直接分发会被 plugin-version 强校验拒绝。模块提供独立覆盖宏：
+
+```bash
+# 本机开发/验证构建（meson lighttpd 主程序配套，0x10484）
+meson compile -C build mod_ratshield
+
+# openSUSE rpm 分发构建（0x10454）
+meson setup build-suse . -Dbuild_static=false -Dwith_openssl=false \
+  -Dc_args=-DRATSHIELD_VERSION_ID=0x10454
+meson compile -C build-suse mod_ratshield
+```
+
+实测核对法：反汇编 rpm 自带标准模块的 plugin 结构体（static const 初始化），
+name 指针槽后 8 字节即主程序期待的版本 ID（openSUSE Leap 16.1 实测 0x10454）。
+
 ### 2. 分发到服务器（openSUSE 16.1 实证）
 
 | 项 | 要求 | 依据 |

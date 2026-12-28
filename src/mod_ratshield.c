@@ -38,6 +38,13 @@
 
 #include "ratshield_internal.h"
 
+/* 分发构建可覆盖：openSUSE rpm 主程序为 cmake 构建，版本 ID 算术编码
+ * (1<<16)|(4<<8)|patchlevel（1.4.84 -> 0x10454），与 meson 的 hex 字面
+ * 拼接编码（0x10484）不同。构建命令以 -DRATSHIELD_VERSION_ID= 覆盖。 */
+#ifndef RATSHIELD_VERSION_ID
+#define RATSHIELD_VERSION_ID LIGHTTPD_VERSION_ID
+#endif
+
 INIT_FUNC(mod_ratshield_init);
 FREE_FUNC(mod_ratshield_free);
 SETDEFAULTS_FUNC(mod_ratshield_set_defaults);
@@ -49,7 +56,7 @@ TRIGGER_FUNC(mod_ratshield_trigger);
 
 static const plugin mod_ratshield_plugin = {
   .name                 = "ratshield",
-  .version              = LIGHTTPD_VERSION_ID,
+  .version              = RATSHIELD_VERSION_ID,
   .init                 = mod_ratshield_init,
   .cleanup              = mod_ratshield_free,
   .priv_defaults        = NULL,
