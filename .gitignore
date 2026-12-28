@@ -1,0 +1,10 @@
+# 部署配置与服务器配置原样备份（含生产拓扑，禁止入库）
+deploy/
+
+# 构建与临时产物
+build/
+build-suse/
+*.o
+*.so
+*.pyc
+__pycache__/
