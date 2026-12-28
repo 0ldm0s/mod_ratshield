@@ -33,10 +33,17 @@
 
 1. `lighttpd -v` 版本与本机源码 tag 一致（不一致则换 tag 重编 so）
 2. `haproxy -vv` 核对版本 ≥3.4（jwt_verify）与 USE_LUA=1（未来 c2/d1 方案前置条件）
-3. 依赖运行库：libhiredis1_1_0、libssl3 在位；blake3 无需（静态链）
+3. 依赖运行库：libhiredis1_1_0、libssl3 在位；blake3 无需（静态链）。**必须逐项实测**（`zypper se -s <包>` 或直接 `lighttpd -tt` 加载验证）——38 预装了 hiredis，mad 没有（redis 装了 ≠ hiredis 在位），mad 实战漏核导致首启 dlopen 失败 `libhiredis.so.1.1.0: cannot open shared object file`；systemd 快速失败 5 次会触发速率限制，修复后需 `systemctl reset-failed <unit>` 再启动
 4. so 版本宏用 build-suse 产物（0x10454）；先放 /root 测试目录 `lighttpd -tt -f 测试conf -m 目录` 验证加载，通过再入 /usr/lib64/lighttpd/
 5. Redis：模板 conf 生成 + chgrp redis + redis@default enable
-6. 密钥：/etc/ratshield/ 下 key 640 root:lighttpd，pub 给 haproxy
+6. 密钥：/etc/ratshield/ 下 key 640 root:lighttpd，pub 给 haproxy；**多台部署各自独立生成密钥对**（mad 2026-12-28 起与 38 隔离），verify_loop.py 公钥路径已参数化（第二参数）
 7. haproxy conf 改造：备份 → 本地改 → 上传 → `haproxy -c` 预检 → **systemctl restart**（禁 reload）
 8. 端到端：公网挑战页 403 → 解题 303 → cookie 放行 → git http 协议豁免 → frp 域名无损 → 浏览器真实路径（host-resolver-rules）
 9. 清理：测试目录（含测试密钥副本）全删，不留残留
+
+## mad.0ldm0s.org.cn 部署差异（2026-12-28 实战补充）
+
+- mad 的 lighttpd 是**内容服务**（博客/admin 管理面，127.0.0.1:8080）——接入用**独立挑战实例**（lighttpd-ratshield.service，127.0.0.1:18081，独立 conf/独立 systemd 单元/PID 文件），主实例不加模块零影响；38 则是纯挑战单实例。两种形态按目标机 lighttpd 是否承载业务选择。
+- mad:443 承载本机代理出网链路（gRPC 路径 → warp_prism）——haproxy restart 后**必须验证代理出口**（本机 `curl -x socks5h://127.0.0.1:9050 https://www.google.com`），实测 302 正常。
+- 密钥独立：mad 现场生成，与 38 不共享；verify_loop.py 第二参数传各机公钥。
+- haproxy restart 后首波请求可能 504（backend check 未就绪的瞬态）——重测即消，勿误判。
