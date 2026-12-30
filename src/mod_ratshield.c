@@ -324,7 +324,7 @@ SETDEFAULTS_FUNC(mod_ratshield_set_defaults) {
 
     /* 空白 title 填默认 */
     if (buffer_is_blank(defaults.title))
-        buffer_copy_string_len((buffer *)defaults.title, CONST_STR_LEN("ratshield"));
+        buffer_copy_string_len((buffer *)defaults.title, CONST_STR_LEN("RatShield"));
 
     p->defaults = defaults;
     return HANDLER_GO_ON;
